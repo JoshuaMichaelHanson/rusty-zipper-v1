@@ -1,8 +1,18 @@
 # Test Strategy
 
-## Phase 1
-- Unit tests for zip finding logic.
-- Integration tests using temporary directories.
+## Automated Tests
+- Run `cargo test` to execute unit tests (currently minimal, focused on core logic if extracted).
 
-## Future Phases
-- TUI tests (manual or using TUI testing crates if available).
+## Manual Verification
+Since this is a TUI and file-system heavy application, manual verification is primary.
+
+### CLI Mode Verification
+1. Create a directory with sample archives (`.zip`, `.tar`, `.tar.gz`).
+2. Run `cargo run -- --cli`.
+3. Verify that new directories are created for each archive and contain the correct files.
+
+### TUI Mode Verification
+1. Run `cargo run`.
+2. **Navigation**: Ensure you can enter and exit directories.
+3. **Extraction**: Select an archive and confirm the extraction dialog works.
+4. **Creation**: Highlight a directory, press `z`, enter a name, and verify the zip file is created.

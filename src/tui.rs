@@ -4,7 +4,7 @@ use cursive::{Cursive, CursiveExt};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::{unzip_file, zip_directory};
+use crate::{extract_archive, zip_directory};
 
 pub fn run() {
     let mut siv = Cursive::default();
@@ -25,21 +25,24 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
     select.set_on_submit(|s, path: &PathBuf| {
         if path.is_dir() {
             show_file_list(s, path);
-        } else if let Some(ext) = path.extension() {
-            if ext == "zip" {
-                let path_clone = path.clone();
-                s.add_layer(
-                    Dialog::text(format!("Unzip {}?", path.display()))
-                        .button("Yes", move |s| {
-                            match unzip_file(&path_clone) {
-                                Ok(_) => s.add_layer(Dialog::info("Unzip successful!")),
-                                Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
-                            }
-                        })
-                        .button("No", |s| {
-                            s.pop_layer();
-                        }),
-                );
+        } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            match ext {
+                "zip" | "tar" | "gz" | "tgz" => {
+                    let path_clone = path.clone();
+                    s.add_layer(
+                        Dialog::text(format!("Extract {}?", path.display()))
+                            .button("Yes", move |s| {
+                                match extract_archive(&path_clone) {
+                                    Ok(_) => s.add_layer(Dialog::info("Extraction successful!")),
+                                    Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
+                                }
+                            })
+                            .button("No", |s| {
+                                s.pop_layer();
+                            }),
+                    );
+                }
+                _ => {}
             }
         }
     });
