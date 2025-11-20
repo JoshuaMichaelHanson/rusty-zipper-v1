@@ -91,10 +91,14 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
     let selected_files_a = selected_files.clone();
     let selected_files_z = selected_files.clone();
     let selected_files_u = selected_files.clone();
+    let selected_files_o = selected_files.clone();
+
     let current_dir_s = current_dir.clone();
     let current_dir_a = current_dir.clone();
     let current_dir_z = current_dir.clone();
     let current_dir_u = current_dir.clone();
+    let current_dir_i = current_dir.clone();
+    let current_dir_o = current_dir.clone();
 
     let events = OnEventView::new(select)
         .on_event('s', move |s| {
@@ -174,46 +178,40 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
                 selected.iter().cloned().collect()
             };
 
-            // Drop the borrow so we can mutate 's' if needed (though we don't need to mutate 'selected' here)
+            // Drop the borrow so we can mutate 's' if needed
             drop(selected);
 
-            let mut success_count = 0;
-            let mut errors = Vec::new();
-
-            for path in paths {
-                if path.file_name().map_or(false, |n| n == "..") {
-                    continue;
-                }
-
-                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                    match ext {
-                        "zip" | "tar" | "gz" | "tgz" => match extract_archive(&path) {
-                            Ok(_) => success_count += 1,
-                            Err(e) => errors.push(format!("{}: {}", path.display(), e)),
-                        },
-                        _ => {}
-                    }
+            batch_unzip(s, paths, &current_dir_u, &selected_files_u);
+        })
+        .on_event('i', move |s| {
+            // Quick Zip: Zip all files in current directory
+            let mut paths = Vec::new();
+            if let Ok(entries) = fs::read_dir(&current_dir_i) {
+                for entry in entries.flatten() {
+                    paths.push(entry.path());
                 }
             }
+            if !paths.is_empty() {
+                // Filter out ".."
+                let valid_paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|p| p.file_name().map_or(true, |n| n != ".."))
+                    .collect();
 
-            if success_count > 0 || !errors.is_empty() {
-                let mut msg = format!("Extracted {} archives.", success_count);
-                if !errors.is_empty() {
-                    msg.push_str("\n\nErrors:\n");
-                    for err in errors {
-                        msg.push_str(&format!("- {}\n", err));
-                    }
+                if !valid_paths.is_empty() {
+                    show_zip_dialog(s, &current_dir_i, valid_paths);
                 }
-                s.add_layer(Dialog::info(msg));
-
-                // Refresh list to show new folders if any
-                let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
-                let id = select.selected_id().unwrap_or(0);
-                // We need to re-borrow selected to pass it
-                let selected = selected_files_u.borrow();
-                refresh_select_view(&mut select, &current_dir_u, &selected);
-                select.set_selection(id);
             }
+        })
+        .on_event('o', move |s| {
+            // Quick Unzip: Unzip all archives in current directory
+            let mut paths = Vec::new();
+            if let Ok(entries) = fs::read_dir(&current_dir_o) {
+                for entry in entries.flatten() {
+                    paths.push(entry.path());
+                }
+            }
+            batch_unzip(s, paths, &current_dir_o, &selected_files_o);
         });
 
     siv.add_layer(
@@ -221,6 +219,71 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
             .title(format!("Directory: {}", dir.display()))
             .button("Quit", |s| s.quit()),
     );
+}
+
+fn batch_unzip(
+    s: &mut Cursive,
+    paths: Vec<PathBuf>,
+    current_dir: &Path,
+    selected_files: &Rc<RefCell<HashSet<PathBuf>>>,
+) {
+    let mut success_count = 0;
+    let mut errors = Vec::new();
+
+    for path in paths {
+        if path.file_name().map_or(false, |n| n == "..") {
+            continue;
+        }
+
+        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+            match ext {
+                "zip" | "tar" | "gz" | "tgz" => match extract_archive(&path) {
+                    Ok(_) => success_count += 1,
+                    Err(e) => errors.push(format!("{}: {}", path.display(), e)),
+                },
+                _ => {}
+            }
+        }
+    }
+
+    if success_count > 0 || !errors.is_empty() {
+        let mut msg = format!("Extracted {} archives.", success_count);
+        if !errors.is_empty() {
+            msg.push_str("\n\nErrors:\n");
+            for err in errors {
+                msg.push_str(&format!("- {}\n", err));
+            }
+        }
+        s.add_layer(Dialog::info(msg));
+
+        // Refresh list to show new folders if any
+        let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
+        let id = select.selected_id().unwrap_or(0);
+        let selected = selected_files.borrow();
+
+        // We duplicate the refresh logic here because we can't easily share the closure
+        select.clear();
+        if let Some(parent) = current_dir.parent() {
+            select.add_item("..", parent.to_path_buf());
+        }
+
+        if let Ok(entries) = fs::read_dir(current_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path.file_name().unwrap().to_string_lossy();
+                let is_selected = selected.contains(&path);
+                let prefix = if is_selected { "[x] " } else { "    " };
+
+                let label = if path.is_dir() {
+                    format!("{}{}/", prefix, name)
+                } else {
+                    format!("{}{}", prefix, name)
+                };
+                select.add_item(label, path);
+            }
+        }
+        select.set_selection(id);
+    }
 }
 
 fn show_zip_dialog(s: &mut Cursive, base_dir: &Path, paths: Vec<PathBuf>) {
