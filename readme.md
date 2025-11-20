@@ -1,68 +1,89 @@
 # Rusty Zipper
 
-Rusty Zipper is a Rust-based tool designed to assist with grading programming assignments by automatically finding and extracting archive files (`.zip`, `.tar`, `.tar.gz`, `.tgz`) into organized directories. It offers both a Command Line Interface (CLI) and a Terminal User Interface (TUI).
-
-## Co-Authors
-- **Josh Hanson**
-- **Antigravity**
+A robust, Rust-based CLI and TUI tool for managing zip archives. Rusty Zipper allows you to easily zip and unzip files, supporting multiple formats like `.zip`, `.tar`, `.tar.gz`, and `.tgz`.
 
 ## Features
-- **CLI Mode**: Automatically scans the current directory and extracts all supported archives into folders named after the archive.
-- **TUI Mode**: Interactive file system navigation, allowing you to select specific archives to extract or directories to zip.
-- **Multi-format Support**: Handles `.zip`, `.tar`, and `.tar.gz` / `.tgz` files.
-- **Zip Creation**: Create `.zip` archives from directories via the TUI.
+
+*   **CLI Mode**: Automate zipping and unzipping tasks from the command line.
+*   **TUI Mode**: Interactive Terminal User Interface for navigating directories and managing archives.
+*   **Multi-Format Support**: Handles `.zip`, `.tar`, `.tar.gz`, and `.tgz` archives.
+*   **Batch Operations**: Zip or unzip multiple files at once.
+*   **Cross-Platform**: Works on Windows, macOS, and Linux.
 
 ## Installation
-Ensure you have Rust and Cargo installed.
+
+Ensure you have Rust installed. Then clone the repository and build:
+
 ```bash
-git clone <repository-url>
-cd rusty-zipper-1
+git clone https://github.com/yourusername/rusty-zipper.git
+cd rusty-zipper
 cargo build --release
 ```
 
 ## Usage
 
-### TUI Mode (Default)
-Run the application without arguments to start the interactive TUI:
+### TUI Mode (Interactive)
+
+Run the application without arguments to start the TUI:
+
 ```bash
 cargo run
+# or
+./target/release/rusty-zipper
 ```
-- **Navigation**: Use Up/Down arrows and Enter to navigate directories.
-- **Extract**: Select an archive file and press Enter (or follow prompts) to extract it.
-- **Zip**: Select a directory or file and press `z` to create a `.zip` archive.
-- **Quit**: Press `q` to exit.
 
-### CLI Mode
-Run with the `--cli` flag to automatically extract all archives in the current directory:
+**TUI Controls:**
+
+| Key | Action |
+| :--- | :--- |
+| `↑` / `↓` | Navigate file list |
+| `Enter` | Enter directory / Unzip single file |
+| `s` | Toggle selection of highlighted item |
+| `a` | Select all files in current directory |
+| `z` | Zip selected files (or highlighted if none selected) |
+| `u` | Unzip selected archives (or highlighted if none selected) |
+| `i` | **Quick Zip**: Zip all files in current directory |
+| `o` | **Quick Unzip**: Unzip all archives in current directory |
+| `h` | Show Help Dialog |
+| `q` | Quit |
+
+### CLI Mode (Automation)
+
+Use the `--cli` flag to run in command-line mode.
+
+**Unzip all archives in current directory:**
 ```bash
 cargo run -- --cli
 ```
 
-To zip all files in the current directory:
+**Zip all files in current directory:**
 ```bash
 cargo run -- --cli --zip
 ```
 
-Options:
-- `--format <format>`: Specify output format (zip, tar, tar.gz, tgz). Default: zip.
-- `--output <filename>`: Specify output filename. Default: `rusty-zipped.<format>`.
-
-Example:
+**Zip with custom output filename:**
 ```bash
-cargo run -- --cli --zip --format tar.gz --output my-backup.tar.gz
+cargo run -- --cli --zip --output my-backup.zip
 ```
 
-## Testing
-
-### Automated Tests
-Run the standard Rust test suite:
+**Zip with specific format (e.g., tar.gz):**
 ```bash
-cargo test
+cargo run -- --cli --zip --format tar.gz
 ```
 
-### Manual Verification
-To manually verify the functionality:
-1. Create a `test_zips` directory.
-2. Populate it with dummy files and archives (zip, tar, tar.gz).
-3. Run `cargo run -- --cli` inside that directory to verify bulk extraction.
-4. Run `cargo run` to verify TUI navigation and interactive operations.
+**Show CLI Help:**
+```bash
+cargo run -- --help
+```
+
+## Screenshots
+
+*(Screenshots to be added)*
+
+## License
+
+This project is licensed under the MIT License.
+
+## Copyright
+
+Developed by **Josh Hanson** and **Antigravity** (Google DeepMind).

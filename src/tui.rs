@@ -212,6 +212,29 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
                 }
             }
             batch_unzip(s, paths, &current_dir_o, &selected_files_o);
+        })
+        .on_event('h', |s| {
+            s.add_layer(
+                Dialog::info(
+                    "TUI Controls:\n\
+                    ----------------\n\
+                    ↑ / ↓ : Navigate file list\n\
+                    Enter : Enter directory / Unzip single file\n\
+                    s     : Toggle selection\n\
+                    a     : Select all files in directory\n\
+                    z     : Zip selected files (or highlighted)\n\
+                    u     : Unzip selected archives (or highlighted)\n\
+                    i     : Quick Zip (all files in directory)\n\
+                    o     : Quick Unzip (all archives in directory)\n\
+                    q     : Quit\n\
+                    h     : Show this help message\n\n\
+                    CLI Usage:\n\
+                    ----------------\n\
+                    Run with --help in terminal for CLI options.\n\
+                    Example: rusty-zipper --cli --zip --output my.zip",
+                )
+                .title("Help"),
+            );
         });
 
     siv.add_layer(
