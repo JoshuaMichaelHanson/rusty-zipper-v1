@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use clap::Parser;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 mod tui;
 
@@ -268,6 +268,99 @@ fn tar_gz_directory(dir: &Path, output_filename: &str) -> Result<()> {
             builder.append_file(name, &mut f)?;
         } else if path.is_dir() {
             builder.append_dir(name, path)?;
+        }
+    }
+    builder.finish()?;
+    Ok(())
+}
+
+pub fn create_archive_from_paths(
+    base_dir: &Path,
+    paths: &[PathBuf],
+    output_filename: &str,
+    format: &str,
+) -> Result<()> {
+    match format {
+        "zip" => zip_paths(base_dir, paths, output_filename),
+        "tar" => tar_paths(base_dir, paths, output_filename),
+        "tar.gz" | "tgz" => tar_gz_paths(base_dir, paths, output_filename),
+        _ => anyhow::bail!("Unsupported format: {}", format),
+    }
+}
+
+fn zip_paths(base_dir: &Path, paths: &[PathBuf], output_filename: &str) -> Result<()> {
+    let zip_file = fs::File::create(output_filename).context("Failed to create zip file")?;
+    let mut zip = zip::ZipWriter::new(zip_file);
+    let options = zip::write::FileOptions::default()
+        .compression_method(zip::CompressionMethod::Stored)
+        .unix_permissions(0o755);
+
+    let mut buffer = Vec::new();
+
+    for path in paths {
+        let walker = walkdir::WalkDir::new(path);
+        for entry in walker.into_iter().filter_map(|e| e.ok()) {
+            let entry_path = entry.path();
+            if let Ok(name) = entry_path.strip_prefix(base_dir) {
+                let path_as_string = name.to_string_lossy().into_owned();
+
+                if entry_path.is_file() {
+                    zip.start_file(path_as_string, options)?;
+                    let mut f = fs::File::open(entry_path)?;
+                    use std::io::Read;
+                    f.read_to_end(&mut buffer)?;
+                    use std::io::Write;
+                    zip.write_all(&buffer)?;
+                    buffer.clear();
+                } else if !name.as_os_str().is_empty() {
+                    zip.add_directory(path_as_string, options)?;
+                }
+            }
+        }
+    }
+    zip.finish()?;
+    Ok(())
+}
+
+fn tar_paths(base_dir: &Path, paths: &[PathBuf], output_filename: &str) -> Result<()> {
+    let file = fs::File::create(output_filename).context("Failed to create tar file")?;
+    let mut builder = tar::Builder::new(file);
+
+    for path in paths {
+        let walker = walkdir::WalkDir::new(path);
+        for entry in walker.into_iter().filter_map(|e| e.ok()) {
+            let entry_path = entry.path();
+            if let Ok(name) = entry_path.strip_prefix(base_dir) {
+                if entry_path.is_file() {
+                    let mut f = fs::File::open(entry_path)?;
+                    builder.append_file(name, &mut f)?;
+                } else if entry_path.is_dir() {
+                    builder.append_dir(name, entry_path)?;
+                }
+            }
+        }
+    }
+    builder.finish()?;
+    Ok(())
+}
+
+fn tar_gz_paths(base_dir: &Path, paths: &[PathBuf], output_filename: &str) -> Result<()> {
+    let file = fs::File::create(output_filename).context("Failed to create tar.gz file")?;
+    let enc = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut builder = tar::Builder::new(enc);
+
+    for path in paths {
+        let walker = walkdir::WalkDir::new(path);
+        for entry in walker.into_iter().filter_map(|e| e.ok()) {
+            let entry_path = entry.path();
+            if let Ok(name) = entry_path.strip_prefix(base_dir) {
+                if entry_path.is_file() {
+                    let mut f = fs::File::open(entry_path)?;
+                    builder.append_file(name, &mut f)?;
+                } else if entry_path.is_dir() {
+                    builder.append_dir(name, entry_path)?;
+                }
+            }
         }
     }
     builder.finish()?;

@@ -1,10 +1,13 @@
-use cursive::views::{Dialog, EditView, OnEventView, SelectView};
 use cursive::traits::*;
+use cursive::views::{Dialog, EditView, OnEventView, SelectView};
 use cursive::{Cursive, CursiveExt};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use crate::{extract_archive, zip_directory};
+use crate::{create_archive_from_paths, extract_archive};
 
 pub fn run() {
     let mut siv = Cursive::default();
@@ -21,7 +24,41 @@ pub fn run() {
 fn show_file_list(siv: &mut Cursive, dir: &Path) {
     siv.pop_layer();
 
+    let selected_files: Rc<RefCell<HashSet<PathBuf>>> = Rc::new(RefCell::new(HashSet::new()));
+    let current_dir = dir.to_path_buf();
+
     let mut select = SelectView::new();
+
+    fn refresh_select_view(
+        select: &mut SelectView<PathBuf>,
+        dir: &Path,
+        selected: &HashSet<PathBuf>,
+    ) {
+        select.clear();
+        if let Some(parent) = dir.parent() {
+            select.add_item("..", parent.to_path_buf());
+        }
+
+        if let Ok(entries) = fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = path.file_name().unwrap().to_string_lossy();
+                let is_selected = selected.contains(&path);
+                let prefix = if is_selected { "[x] " } else { "    " };
+
+                let label = if path.is_dir() {
+                    format!("{}{}/", prefix, name)
+                } else {
+                    format!("{}{}", prefix, name)
+                };
+                select.add_item(label, path);
+            }
+        }
+    }
+
+    // Initial population
+    refresh_select_view(&mut select, &current_dir, &selected_files.borrow());
+
     select.set_on_submit(|s, path: &PathBuf| {
         if path.is_dir() {
             show_file_list(s, path);
@@ -31,11 +68,9 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
                     let path_clone = path.clone();
                     s.add_layer(
                         Dialog::text(format!("Extract {}?", path.display()))
-                            .button("Yes", move |s| {
-                                match extract_archive(&path_clone) {
-                                    Ok(_) => s.add_layer(Dialog::info("Extraction successful!")),
-                                    Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
-                                }
+                            .button("Yes", move |s| match extract_archive(&path_clone) {
+                                Ok(_) => s.add_layer(Dialog::info("Extraction successful!")),
+                                Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
                             })
                             .button("No", |s| {
                                 s.pop_layer();
@@ -47,34 +82,78 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
         }
     });
 
-    // Add ".." entry to go up
-    if let Some(parent) = dir.parent() {
-        select.add_item("..", parent.to_path_buf());
-    }
-
-    if let Ok(entries) = fs::read_dir(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let name = path.file_name().unwrap().to_string_lossy();
-            let label = if path.is_dir() {
-                format!("{}/", name)
-            } else {
-                name.to_string()
-            };
-            select.add_item(label, path);
-        }
-    }
-
     let select = select.with_name("file_list").scrollable();
 
-    let events = OnEventView::new(select)
-        .on_event('z', |s| {
-            let path = s.call_on_name("file_list", |v: &mut SelectView<PathBuf>| {
-                v.selection().map(|p| p.as_ref().clone())
-            }).flatten();
+    let selected_files_s = selected_files.clone();
+    let selected_files_a = selected_files.clone();
+    let selected_files_z = selected_files.clone();
+    let current_dir_s = current_dir.clone();
+    let current_dir_a = current_dir.clone();
+    let current_dir_z = current_dir.clone();
 
-            if let Some(path) = path {
-                 show_zip_dialog(s, &path);
+    let events = OnEventView::new(select)
+        .on_event('s', move |s| {
+            let selected_path = s
+                .call_on_name("file_list", |v: &mut SelectView<PathBuf>| {
+                    v.selection().map(|p| p.as_ref().clone())
+                })
+                .flatten();
+
+            if let Some(path) = selected_path {
+                if path.file_name().map_or(false, |n| n == "..") {
+                    return;
+                }
+
+                let mut selected = selected_files_s.borrow_mut();
+                if selected.contains(&path) {
+                    selected.remove(&path);
+                } else {
+                    selected.insert(path);
+                }
+
+                // Refresh list
+                let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
+                let id = select.selected_id().unwrap_or(0);
+                refresh_select_view(&mut select, &current_dir_s, &selected);
+                select.set_selection(id);
+            }
+        })
+        .on_event('a', move |s| {
+            let mut selected = selected_files_a.borrow_mut();
+
+            if let Ok(entries) = fs::read_dir(&current_dir_a) {
+                for entry in entries.flatten() {
+                    selected.insert(entry.path());
+                }
+            }
+
+            let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
+            let id = select.selected_id().unwrap_or(0);
+            refresh_select_view(&mut select, &current_dir_a, &selected);
+            select.set_selection(id);
+        })
+        .on_event('z', move |s| {
+            let selected = selected_files_z.borrow();
+            let paths: Vec<PathBuf> = if selected.is_empty() {
+                // Fallback to currently highlighted item
+                s.call_on_name("file_list", |v: &mut SelectView<PathBuf>| {
+                    v.selection().map(|p| vec![p.as_ref().clone()])
+                })
+                .flatten()
+                .unwrap_or_default()
+            } else {
+                selected.iter().cloned().collect()
+            };
+
+            if !paths.is_empty() {
+                // Filter out ".."
+                let valid_paths: Vec<PathBuf> = paths
+                    .into_iter()
+                    .filter(|p| p.file_name().map_or(true, |n| n != ".."))
+                    .collect();
+                if !valid_paths.is_empty() {
+                    show_zip_dialog(s, &current_dir_z, valid_paths);
+                }
             }
         });
 
@@ -85,33 +164,40 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
     );
 }
 
-fn show_zip_dialog(s: &mut Cursive, path: &Path) {
-    let path_clone = path.to_path_buf();
-    let default_name = if let Some(stem) = path.file_stem() {
-        format!("{}.zip", stem.to_string_lossy())
-    } else {
-        "archive.zip".to_string()
-    };
+fn show_zip_dialog(s: &mut Cursive, base_dir: &Path, paths: Vec<PathBuf>) {
+    let default_name = "rusty-zipped.zip";
+    let base_dir = base_dir.to_path_buf();
 
     s.add_layer(
         Dialog::new()
-            .title("Enter zip filename")
+            .title("Enter archive filename")
             .content(
                 EditView::new()
                     .content(default_name)
                     .with_name("zip_filename")
-                    .fixed_width(20),
+                    .fixed_width(30),
             )
             .button("Zip", move |s| {
                 let name = s
                     .call_on_name("zip_filename", |v: &mut EditView| v.get_content())
                     .unwrap();
-                
-                match zip_directory(&path_clone, &name) {
-                     Ok(_) => s.add_layer(Dialog::info("Zip successful!")),
-                     Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
+
+                // Determine format from name
+                let format = if name.ends_with(".tar.gz") {
+                    "tar.gz"
+                } else if name.ends_with(".tgz") {
+                    "tgz"
+                } else if name.ends_with(".tar") {
+                    "tar"
+                } else {
+                    "zip"
+                };
+
+                s.pop_layer(); // Pop the input dialog first
+                match create_archive_from_paths(&base_dir, &paths, &name, format) {
+                    Ok(_) => s.add_layer(Dialog::info("Archive created successfully!")),
+                    Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
                 }
-                s.pop_layer();
             })
             .button("Cancel", |s| {
                 s.pop_layer();
