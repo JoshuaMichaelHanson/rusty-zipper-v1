@@ -68,9 +68,12 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
                     let path_clone = path.clone();
                     s.add_layer(
                         Dialog::text(format!("Extract {}?", path.display()))
-                            .button("Yes", move |s| match extract_archive(&path_clone) {
-                                Ok(_) => s.add_layer(Dialog::info("Extraction successful!")),
-                                Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
+                            .button("Yes", move |s| {
+                                s.pop_layer(); // Close confirmation first
+                                match extract_archive(&path_clone) {
+                                    Ok(_) => s.add_layer(Dialog::info("Extraction successful!")),
+                                    Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
+                                }
                             })
                             .button("No", |s| {
                                 s.pop_layer();
@@ -87,9 +90,11 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
     let selected_files_s = selected_files.clone();
     let selected_files_a = selected_files.clone();
     let selected_files_z = selected_files.clone();
+    let selected_files_u = selected_files.clone();
     let current_dir_s = current_dir.clone();
     let current_dir_a = current_dir.clone();
     let current_dir_z = current_dir.clone();
+    let current_dir_u = current_dir.clone();
 
     let events = OnEventView::new(select)
         .on_event('s', move |s| {
@@ -154,6 +159,60 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
                 if !valid_paths.is_empty() {
                     show_zip_dialog(s, &current_dir_z, valid_paths);
                 }
+            }
+        })
+        .on_event('u', move |s| {
+            let selected = selected_files_u.borrow();
+            let paths: Vec<PathBuf> = if selected.is_empty() {
+                // Fallback to currently highlighted item
+                s.call_on_name("file_list", |v: &mut SelectView<PathBuf>| {
+                    v.selection().map(|p| vec![p.as_ref().clone()])
+                })
+                .flatten()
+                .unwrap_or_default()
+            } else {
+                selected.iter().cloned().collect()
+            };
+
+            // Drop the borrow so we can mutate 's' if needed (though we don't need to mutate 'selected' here)
+            drop(selected);
+
+            let mut success_count = 0;
+            let mut errors = Vec::new();
+
+            for path in paths {
+                if path.file_name().map_or(false, |n| n == "..") {
+                    continue;
+                }
+
+                if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                    match ext {
+                        "zip" | "tar" | "gz" | "tgz" => match extract_archive(&path) {
+                            Ok(_) => success_count += 1,
+                            Err(e) => errors.push(format!("{}: {}", path.display(), e)),
+                        },
+                        _ => {}
+                    }
+                }
+            }
+
+            if success_count > 0 || !errors.is_empty() {
+                let mut msg = format!("Extracted {} archives.", success_count);
+                if !errors.is_empty() {
+                    msg.push_str("\n\nErrors:\n");
+                    for err in errors {
+                        msg.push_str(&format!("- {}\n", err));
+                    }
+                }
+                s.add_layer(Dialog::info(msg));
+
+                // Refresh list to show new folders if any
+                let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
+                let id = select.selected_id().unwrap_or(0);
+                // We need to re-borrow selected to pass it
+                let selected = selected_files_u.borrow();
+                refresh_select_view(&mut select, &current_dir_u, &selected);
+                select.set_selection(id);
             }
         });
 
