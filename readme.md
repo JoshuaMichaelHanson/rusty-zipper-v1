@@ -38,6 +38,20 @@ Run with the `--cli` flag to automatically extract all archives in the current d
 cargo run -- --cli
 ```
 
+To zip all files in the current directory:
+```bash
+cargo run -- --cli --zip
+```
+
+Options:
+- `--format <format>`: Specify output format (zip, tar, tar.gz, tgz). Default: zip.
+- `--output <filename>`: Specify output filename. Default: `rusty-zipped.<format>`.
+
+Example:
+```bash
+cargo run -- --cli --zip --format tar.gz --output my-backup.tar.gz
+```
+
 ## Testing
 
 ### Automated Tests

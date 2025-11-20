@@ -8,40 +8,69 @@ mod tui;
 #[derive(Parser, Debug)]
 #[command(author, version, about, long_about = None)]
 struct Args {
-    /// Run in CLI mode (unzip all in current dir)
+    /// Run in CLI mode
     #[arg(long, short)]
     cli: bool,
+
+    /// Zip all files in the current directory
+    #[arg(long, short)]
+    zip: bool,
+
+    /// Output format (zip, tar, tar.gz, tgz)
+    #[arg(long, short, default_value = "zip")]
+    format: String,
+
+    /// Output filename
+    #[arg(long, short)]
+    output: Option<String>,
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
 
     if args.cli {
-        run_cli()
+        run_cli(&args)
     } else {
         tui::run();
         Ok(())
     }
 }
 
-fn run_cli() -> Result<()> {
+fn run_cli(args: &Args) -> Result<()> {
     let current_dir = std::env::current_dir().context("Failed to get current directory")?;
-    println!("Scanning directory: {}", current_dir.display());
+    println!("Working directory: {}", current_dir.display());
 
-    let archives = find_archives(&current_dir)?;
+    if args.zip {
+        let format = &args.format;
+        let output_filename = args
+            .output
+            .clone()
+            .unwrap_or_else(|| format!("rusty-zipped.{}", format));
 
-    if archives.is_empty() {
-        println!("No archive files found in the current directory.");
-        return Ok(());
-    }
+        println!(
+            "Zipping all files to {} (format: {})",
+            output_filename, format
+        );
+        create_archive(&current_dir, &output_filename, format)?;
+        println!("Successfully created archive: {}", output_filename);
+    } else {
+        // Unzip mode (default)
+        println!("Scanning for archives to extract...");
+        let archives = find_archives(&current_dir)?;
 
-    println!("Found {} archive file(s).", archives.len());
+        if archives.is_empty() {
+            println!("No archive files found in the current directory.");
+            return Ok(());
+        }
 
-    for path in archives {
-        if let Err(e) = extract_archive(&path) {
-            eprintln!("Failed to extract {}: {}", path.display(), e);
-        } else {
-            println!("Successfully extracted {}", path.display());
+        println!("Found {} archive file(s).", archives.len());
+
+        for path in archives {
+            if let Err(e) = extract_archive(&path) {
+                eprintln!("Failed to extract {}: {}", path.display(), e);
+            } else {
+                println!("Successfully extracted {}", path.display());
+            }
         }
     }
 
@@ -67,7 +96,7 @@ fn find_archives(dir: &Path) -> Result<Vec<std::path::PathBuf>> {
 
 pub fn extract_archive(path: &Path) -> Result<()> {
     let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("");
-    
+
     match extension {
         "zip" => unzip_file(path),
         "tar" => untar_file(path),
@@ -89,7 +118,9 @@ fn unzip_file(zip_path: &Path) -> Result<()> {
     }
 
     for i in 0..archive.len() {
-        let mut file = archive.by_index(i).context("Failed to read file from archive")?;
+        let mut file = archive
+            .by_index(i)
+            .context("Failed to read file from archive")?;
         let outpath = match file.enclosed_name() {
             Some(path) => output_dir.join(path),
             None => continue,
@@ -114,12 +145,14 @@ fn unzip_file(zip_path: &Path) -> Result<()> {
 fn untar_file(path: &Path) -> Result<()> {
     let file = fs::File::open(path).context("Failed to open tar file")?;
     let mut archive = tar::Archive::new(file);
-    
+
     let parent_dir = path.parent().unwrap_or(Path::new("."));
     let stem = path.file_stem().context("Invalid file name")?;
     let output_dir = parent_dir.join(stem);
-    
-    archive.unpack(&output_dir).context("Failed to unpack tar archive")?;
+
+    archive
+        .unpack(&output_dir)
+        .context("Failed to unpack tar archive")?;
     Ok(())
 }
 
@@ -127,17 +160,19 @@ fn untar_gz_file(path: &Path) -> Result<()> {
     let file = fs::File::open(path).context("Failed to open tar.gz file")?;
     let tar = flate2::read::GzDecoder::new(file);
     let mut archive = tar::Archive::new(tar);
-    
+
     let parent_dir = path.parent().unwrap_or(Path::new("."));
     // Handle .tar.gz double extension or just .tgz
     let stem = if path.extension().and_then(|s| s.to_str()) == Some("gz") {
-         Path::new(path.file_stem().unwrap()).file_stem().unwrap()
+        Path::new(path.file_stem().unwrap()).file_stem().unwrap()
     } else {
         path.file_stem().unwrap()
     };
     let output_dir = parent_dir.join(stem);
 
-    archive.unpack(&output_dir).context("Failed to unpack tar.gz archive")?;
+    archive
+        .unpack(&output_dir)
+        .context("Failed to unpack tar.gz archive")?;
     Ok(())
 }
 
@@ -170,5 +205,71 @@ pub fn zip_directory(dir: &Path, zip_filename: &str) -> Result<()> {
         }
     }
     zip.finish()?;
+    Ok(())
+}
+
+fn create_archive(dir: &Path, output_filename: &str, format: &str) -> Result<()> {
+    match format {
+        "zip" => zip_directory(dir, output_filename),
+        "tar" => tar_directory(dir, output_filename),
+        "tar.gz" | "tgz" => tar_gz_directory(dir, output_filename),
+        _ => anyhow::bail!("Unsupported format: {}", format),
+    }
+}
+
+fn tar_directory(dir: &Path, output_filename: &str) -> Result<()> {
+    let file = fs::File::create(output_filename).context("Failed to create tar file")?;
+    let mut builder = tar::Builder::new(file);
+
+    let prefix = dir.parent().unwrap_or(Path::new("."));
+
+    // We want to add files relative to the current directory, but excluding the output file itself if it's in the dir
+    let output_path = dir.join(output_filename);
+
+    let walker = walkdir::WalkDir::new(dir);
+    for entry in walker.into_iter().filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path == output_path {
+            continue;
+        } // Skip the output file itself
+
+        let name = path.strip_prefix(prefix)?;
+
+        if path.is_file() {
+            let mut f = fs::File::open(path)?;
+            builder.append_file(name, &mut f)?;
+        } else if path.is_dir() {
+            builder.append_dir(name, path)?;
+        }
+    }
+    builder.finish()?;
+    Ok(())
+}
+
+fn tar_gz_directory(dir: &Path, output_filename: &str) -> Result<()> {
+    let file = fs::File::create(output_filename).context("Failed to create tar.gz file")?;
+    let enc = flate2::write::GzEncoder::new(file, flate2::Compression::default());
+    let mut builder = tar::Builder::new(enc);
+
+    let prefix = dir.parent().unwrap_or(Path::new("."));
+    let output_path = dir.join(output_filename);
+
+    let walker = walkdir::WalkDir::new(dir);
+    for entry in walker.into_iter().filter_map(|e| e.ok()) {
+        let path = entry.path();
+        if path == output_path {
+            continue;
+        }
+
+        let name = path.strip_prefix(prefix)?;
+
+        if path.is_file() {
+            let mut f = fs::File::open(path)?;
+            builder.append_file(name, &mut f)?;
+        } else if path.is_dir() {
+            builder.append_dir(name, path)?;
+        }
+    }
+    builder.finish()?;
     Ok(())
 }
