@@ -1,3 +1,4 @@
+use cursive::theme::{BorderStyle, Color, Palette, PaletteColor, Theme};
 use cursive::traits::{Nameable, Resizable, Scrollable};
 use cursive::views::{
     Dialog, EditView, LinearLayout, OnEventView, ProgressBar, SelectView, TextView,
@@ -11,8 +12,99 @@ use std::thread;
 
 use crate::{create_archive_from_paths, extract_archive};
 
+const ZIPPER_ASCII: &str = r#"
+
+--            |\_/|        D\___/\
+            (0_0)         (0_o)
+           ==(Y)==         (V)
+  --------------(u)---(u)----oOo--U--oOo---
+__________|_______|_______|_______|_______|___
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  RUSTY ZIPPER
+Joshua M. Hanson
+
+
+
+
+
+
+
+
+
+
+@2025
+
+"#;
+
+fn create_rusty_theme() -> Theme {
+    let mut palette = Palette::default();
+
+    // Rusty Color Palette
+    palette[PaletteColor::Background] = Color::Rgb(20, 20, 20);
+    palette[PaletteColor::View] = Color::Rgb(30, 30, 30);
+    palette[PaletteColor::Primary] = Color::Rgb(200, 100, 50); // Rust Orange
+    palette[PaletteColor::Secondary] = Color::Rgb(150, 150, 150);
+    palette[PaletteColor::TitlePrimary] = Color::Rgb(255, 140, 0);
+    palette[PaletteColor::Highlight] = Color::Rgb(255, 165, 0);
+    palette[PaletteColor::HighlightText] = Color::Rgb(0, 0, 0);
+
+    Theme {
+        shadow: true,
+        borders: BorderStyle::Simple,
+        palette,
+    }
+}
+
 pub fn run() {
     let mut siv = Cursive::default();
+
+    // Apply Rusty Theme
+    siv.set_theme(create_rusty_theme());
+
+    // Add Background Layer
+    siv.add_layer(
+        TextView::new(ZIPPER_ASCII)
+            .style(cursive::theme::Effect::Bold)
+            .h_align(cursive::align::HAlign::Center)
+            .v_align(cursive::align::VAlign::Center)
+            .full_screen(),
+    );
+
+    // Add a dummy layer that show_file_list will pop
+    siv.add_layer(TextView::new(""));
 
     // Start with the current directory
     let current_dir = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
