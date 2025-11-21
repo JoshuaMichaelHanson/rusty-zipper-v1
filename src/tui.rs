@@ -1,10 +1,13 @@
-use cursive::traits::*;
-use cursive::views::{Dialog, EditView, OnEventView, SelectView};
+use cursive::traits::{Nameable, Resizable, Scrollable};
+use cursive::views::{
+    Dialog, EditView, LinearLayout, OnEventView, ProgressBar, SelectView, TextView,
+};
 use cursive::{Cursive, CursiveExt};
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::thread;
 
 use crate::{create_archive_from_paths, extract_archive};
 
@@ -249,102 +252,168 @@ fn batch_unzip(
     current_dir: &Path,
     selected_files: &Arc<Mutex<HashSet<PathBuf>>>,
 ) {
-    let mut success_count = 0;
-    let mut errors = Vec::new();
-
-    for path in paths {
-        if path.file_name().map_or(false, |n| n == "..") {
-            continue;
-        }
-
-        if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            match ext {
-                "zip" | "tar" | "gz" | "tgz" => match extract_archive(&path) {
-                    Ok(_) => success_count += 1,
-                    Err(e) => errors.push(format!("{}: {}", path.display(), e)),
-                },
-                _ => {}
-            }
-        }
+    if paths.is_empty() {
+        return;
     }
 
-    if success_count > 0 || !errors.is_empty() {
-        let mut msg = format!("Extracted {} archives.", success_count);
-        if !errors.is_empty() {
-            msg.push_str("\n\nErrors:\n");
-            for err in errors {
-                msg.push_str(&format!("- {}\n", err));
+    let total_files = paths.len();
+    let cb_sink = s.cb_sink().clone();
+    let current_dir = current_dir.to_path_buf();
+    let selected_files = selected_files.clone();
+
+    // Create progress dialog
+    s.add_layer(
+        Dialog::around(
+            LinearLayout::vertical()
+                .child(TextView::new("Extracting...").with_name("progress_text"))
+                .child(
+                    ProgressBar::new()
+                        .range(0, total_files)
+                        .with_name("progress_bar"),
+                ),
+        )
+        .title("Batch Extraction"),
+    );
+
+    thread::spawn(move || {
+        let mut success_count = 0;
+        let mut errors = Vec::new();
+
+        for (i, path) in paths.iter().enumerate() {
+            // Update progress
+            let msg = format!("Extracting {}/{}...", i + 1, total_files);
+            cb_sink
+                .send(Box::new(move |s| {
+                    s.call_on_name("progress_text", |v: &mut TextView| {
+                        v.set_content(msg);
+                    });
+                    s.call_on_name("progress_bar", |v: &mut ProgressBar| {
+                        v.set_value(i);
+                    });
+                }))
+                .unwrap();
+
+            if path.file_name().map_or(false, |n| n == "..") {
+                continue;
+            }
+
+            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+                match ext {
+                    "zip" | "tar" | "gz" | "tgz" => match extract_archive(path) {
+                        Ok(_) => success_count += 1,
+                        Err(e) => errors.push(format!("{}: {}", path.display(), e)),
+                    },
+                    _ => {}
+                }
             }
         }
-        s.add_layer(Dialog::info(msg));
 
-        // Refresh list to show new folders if any
-        let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
-        let id = select.selected_id().unwrap_or(0);
-        let selected = selected_files.lock().unwrap();
+        // Final update
+        cb_sink
+            .send(Box::new(move |s| {
+                s.pop_layer(); // Remove progress dialog
 
-        // We duplicate the refresh logic here because we can't easily share the closure
-        select.clear();
-        if let Some(parent) = current_dir.parent() {
-            select.add_item("..", parent.to_path_buf());
-        }
+                let mut msg = format!("Extracted {} archives.", success_count);
+                if !errors.is_empty() {
+                    msg.push_str("\n\nErrors:\n");
+                    for err in errors {
+                        msg.push_str(&format!("- {}\n", err));
+                    }
+                }
+                s.add_layer(Dialog::info(msg));
 
-        if let Ok(entries) = fs::read_dir(current_dir) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = path.file_name().unwrap().to_string_lossy();
-                let is_selected = selected.contains(&path);
-                let prefix = if is_selected { "[x] " } else { "    " };
+                // Refresh list
+                let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
+                let id = select.selected_id().unwrap_or(0);
+                let selected = selected_files.lock().unwrap();
 
-                let label = if path.is_dir() {
-                    format!("{}{}/", prefix, name)
-                } else {
-                    format!("{}{}", prefix, name)
-                };
-                select.add_item(label, path);
-            }
-        }
-        select.set_selection(id);
-    }
+                select.clear();
+                if let Some(parent) = current_dir.parent() {
+                    select.add_item("..", parent.to_path_buf());
+                }
+
+                if let Ok(entries) = fs::read_dir(&current_dir) {
+                    for entry in entries.flatten() {
+                        let path = entry.path();
+                        let name = path.file_name().unwrap().to_string_lossy();
+                        let is_selected = selected.contains(&path);
+                        let prefix = if is_selected { "[x] " } else { "    " };
+
+                        let label = if path.is_dir() {
+                            format!("{}{}/", prefix, name)
+                        } else {
+                            format!("{}{}", prefix, name)
+                        };
+                        select.add_item(label, path);
+                    }
+                }
+                select.set_selection(id);
+            }))
+            .unwrap();
+    });
 }
 
 fn show_zip_dialog(s: &mut Cursive, base_dir: &Path, paths: Vec<PathBuf>) {
     let default_name = "rusty-zipped.zip";
     let base_dir = base_dir.to_path_buf();
 
+    let help_text = "Supported formats:\n\
+                     - .zip (Standard compression)\n\
+                     - .tar (No compression)\n\
+                     - .tar.gz / .tgz (Gzip compression)";
+
+    let base_dir_clone = base_dir.clone();
+    let paths_clone = paths.clone();
+
+    let dialog_content = LinearLayout::vertical()
+        .child(
+            EditView::new()
+                .content(default_name)
+                .on_submit(move |s, name| {
+                    // Handle Enter key
+                    perform_zip(s, &base_dir_clone, &paths_clone, name);
+                })
+                .with_name("zip_filename")
+                .fixed_width(30),
+        )
+        .child(TextView::new("\n").fixed_height(1))
+        .child(TextView::new(help_text));
+
     s.add_layer(
-        Dialog::new()
-            .title("Enter archive filename")
-            .content(
-                EditView::new()
-                    .content(default_name)
-                    .with_name("zip_filename")
-                    .fixed_width(30),
-            )
-            .button("Zip", move |s| {
-                let name = s
-                    .call_on_name("zip_filename", |v: &mut EditView| v.get_content())
-                    .unwrap();
-
-                // Determine format from name
-                let format = if name.ends_with(".tar.gz") {
-                    "tar.gz"
-                } else if name.ends_with(".tgz") {
-                    "tgz"
-                } else if name.ends_with(".tar") {
-                    "tar"
-                } else {
-                    "zip"
-                };
-
-                s.pop_layer(); // Pop the input dialog first
-                match create_archive_from_paths(&base_dir, &paths, &name, format) {
-                    Ok(_) => s.add_layer(Dialog::info("Archive created successfully!")),
-                    Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
-                }
-            })
-            .button("Cancel", |s| {
-                s.pop_layer();
-            }),
+        OnEventView::new(
+            Dialog::around(dialog_content)
+                .title("Enter archive filename")
+                .button("Zip", move |s| {
+                    let name = s
+                        .call_on_name("zip_filename", |v: &mut EditView| v.get_content())
+                        .unwrap();
+                    perform_zip(s, &base_dir, &paths, &name);
+                })
+                .button("Cancel", |s| {
+                    s.pop_layer();
+                }),
+        )
+        .on_event(cursive::event::Key::Esc, |s| {
+            s.pop_layer();
+        }),
     );
+}
+
+fn perform_zip(s: &mut Cursive, base_dir: &Path, paths: &[PathBuf], name: &str) {
+    // Determine format from name
+    let format = if name.ends_with(".tar.gz") {
+        "tar.gz"
+    } else if name.ends_with(".tgz") {
+        "tgz"
+    } else if name.ends_with(".tar") {
+        "tar"
+    } else {
+        "zip"
+    };
+
+    s.pop_layer(); // Pop the input dialog first
+    match create_archive_from_paths(base_dir, paths, name, format) {
+        Ok(_) => s.add_layer(Dialog::info("Archive created successfully!")),
+        Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
+    }
 }
