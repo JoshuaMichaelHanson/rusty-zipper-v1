@@ -1,11 +1,10 @@
 use cursive::traits::*;
 use cursive::views::{Dialog, EditView, OnEventView, SelectView};
 use cursive::{Cursive, CursiveExt};
-use std::cell::RefCell;
 use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 use crate::{create_archive_from_paths, extract_archive};
 
@@ -24,7 +23,7 @@ pub fn run() {
 fn show_file_list(siv: &mut Cursive, dir: &Path) {
     siv.pop_layer();
 
-    let selected_files: Rc<RefCell<HashSet<PathBuf>>> = Rc::new(RefCell::new(HashSet::new()));
+    let selected_files: Arc<Mutex<HashSet<PathBuf>>> = Arc::new(Mutex::new(HashSet::new()));
     let current_dir = dir.to_path_buf();
 
     let mut select = SelectView::new();
@@ -57,7 +56,7 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
     }
 
     // Initial population
-    refresh_select_view(&mut select, &current_dir, &selected_files.borrow());
+    refresh_select_view(&mut select, &current_dir, &selected_files.lock().unwrap());
 
     select.set_on_submit(|s, path: &PathBuf| {
         if path.is_dir() {
@@ -113,7 +112,7 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
                     return;
                 }
 
-                let mut selected = selected_files_s.borrow_mut();
+                let mut selected = selected_files_s.lock().unwrap();
                 if selected.contains(&path) {
                     selected.remove(&path);
                 } else {
@@ -128,7 +127,7 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
             }
         })
         .on_event('a', move |s| {
-            let mut selected = selected_files_a.borrow_mut();
+            let mut selected = selected_files_a.lock().unwrap();
 
             if let Ok(entries) = fs::read_dir(&current_dir_a) {
                 for entry in entries.flatten() {
@@ -142,7 +141,7 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
             select.set_selection(id);
         })
         .on_event('z', move |s| {
-            let selected = selected_files_z.borrow();
+            let selected = selected_files_z.lock().unwrap();
             let paths: Vec<PathBuf> = if selected.is_empty() {
                 // Fallback to currently highlighted item
                 s.call_on_name("file_list", |v: &mut SelectView<PathBuf>| {
@@ -166,7 +165,7 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
             }
         })
         .on_event('u', move |s| {
-            let selected = selected_files_u.borrow();
+            let selected = selected_files_u.lock().unwrap();
             let paths: Vec<PathBuf> = if selected.is_empty() {
                 // Fallback to currently highlighted item
                 s.call_on_name("file_list", |v: &mut SelectView<PathBuf>| {
@@ -248,7 +247,7 @@ fn batch_unzip(
     s: &mut Cursive,
     paths: Vec<PathBuf>,
     current_dir: &Path,
-    selected_files: &Rc<RefCell<HashSet<PathBuf>>>,
+    selected_files: &Arc<Mutex<HashSet<PathBuf>>>,
 ) {
     let mut success_count = 0;
     let mut errors = Vec::new();
@@ -282,7 +281,7 @@ fn batch_unzip(
         // Refresh list to show new folders if any
         let mut select = s.find_name::<SelectView<PathBuf>>("file_list").unwrap();
         let id = select.selected_id().unwrap_or(0);
-        let selected = selected_files.borrow();
+        let selected = selected_files.lock().unwrap();
 
         // We duplicate the refresh logic here because we can't easily share the closure
         select.clear();

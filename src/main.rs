@@ -179,7 +179,7 @@ fn untar_gz_file(path: &Path) -> Result<()> {
 pub fn zip_directory(dir: &Path, zip_filename: &str) -> Result<()> {
     let zip_file = fs::File::create(zip_filename).context("Failed to create zip file")?;
     let mut zip = zip::ZipWriter::new(zip_file);
-    let options = zip::write::FileOptions::default()
+    let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
         .unix_permissions(0o755);
 
@@ -291,7 +291,7 @@ pub fn create_archive_from_paths(
 fn zip_paths(base_dir: &Path, paths: &[PathBuf], output_filename: &str) -> Result<()> {
     let zip_file = fs::File::create(output_filename).context("Failed to create zip file")?;
     let mut zip = zip::ZipWriter::new(zip_file);
-    let options = zip::write::FileOptions::default()
+    let options = zip::write::SimpleFileOptions::default()
         .compression_method(zip::CompressionMethod::Stored)
         .unix_permissions(0o755);
 
