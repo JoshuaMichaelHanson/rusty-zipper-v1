@@ -1,7 +1,8 @@
 # Test Strategy
 
 ## Automated Tests
-- Run `cargo test` to execute unit tests (currently minimal, focused on core logic if extracted).
+- Run `cargo test` to execute the full test suite.
+- **Integration Tests**: `tests/integration_tests.rs` covers round-trip compression/decompression for Zip, Tar, Gz, and 7z, as well as extraction of sample files.
 
 ## Manual Verification
 Since this is a TUI and file-system heavy application, manual verification is primary.

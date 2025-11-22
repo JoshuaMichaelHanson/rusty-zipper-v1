@@ -42,3 +42,8 @@ Thumbs.db
 *.swp
 *.swo
 build_log.txt
+
+# debug files
+debug_archive.log
+errors.txt 
+build_errors.txt

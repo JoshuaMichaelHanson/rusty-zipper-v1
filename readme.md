@@ -6,8 +6,8 @@ A robust, Rust-based CLI and TUI tool for managing zip archives. Rusty Zipper al
 
 *   **CLI Mode**: Automate zipping and unzipping tasks from the command line.
 *   **TUI Mode**: Interactive Terminal User Interface for navigating directories and managing archives.
-*   **Multi-Format Support**: Handles `.zip`, `.tar`, `.tar.gz`, and `.tgz` archives.
-*   **Batch Operations**: Zip or unzip multiple files at once.
+*   **Multi-Format Support**: Handles `.zip`, `.tar`, `.tar.gz`, `.tgz`, and `.7z` archives. Also supports extracting `.iso` files.
+*   **Batch Operations**: Zip or unzip multiple files at once with progress tracking.
 *   **Cross-Platform**: Works on Windows, macOS, and Linux.
 
 ## Installation
@@ -66,9 +66,9 @@ cargo run -- --cli --zip
 cargo run -- --cli --zip --output my-backup.zip
 ```
 
-**Zip with specific format (e.g., tar.gz):**
+**Zip with specific format (e.g., 7z, tar.gz):**
 ```bash
-cargo run -- --cli --zip --format tar.gz
+cargo run -- --cli --zip --format 7z
 ```
 
 **Show CLI Help:**

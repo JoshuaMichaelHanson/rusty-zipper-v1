@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crate::{create_archive_from_paths, extract_archive};
+use crate::archive::{create_archive_from_paths, extract_archive};
 
 const ZIPPER_ASCII: &str = r#"
 
@@ -158,16 +158,13 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
             show_file_list(s, path);
         } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
             match ext {
-                "zip" | "tar" | "gz" | "tgz" => {
+                "zip" | "tar" | "gz" | "tgz" | "7z" | "iso" => {
                     let path_clone = path.clone();
                     s.add_layer(
                         Dialog::text(format!("Extract {}?", path.display()))
                             .button("Yes", move |s| {
                                 s.pop_layer(); // Close confirmation first
-                                match extract_archive(&path_clone) {
-                                    Ok(_) => s.add_layer(Dialog::info("Extraction successful!")),
-                                    Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
-                                }
+                                try_extract(s, path_clone.clone(), None);
                             })
                             .button("No", |s| {
                                 s.pop_layer();
@@ -325,12 +322,12 @@ fn show_file_list(siv: &mut Cursive, dir: &Path) {
                     CLI Usage:\n\
                     ----------------\n\
                     Run with --help in terminal for CLI options.\n\
+                    Supported formats: zip, 7z, iso (extract), tar, tar.gz\n\
                     Example: rusty-zipper --cli --zip --output my.zip",
                 )
                 .title("Help"),
             );
         });
-
     siv.add_layer(
         Dialog::around(events)
             .title(format!("Directory: {}", dir.display()))
@@ -369,7 +366,7 @@ fn batch_unzip(
 
     thread::spawn(move || {
         let mut success_count = 0;
-        let mut errors = Vec::new();
+        let mut errors: Vec<String> = Vec::new();
 
         for (i, path) in paths.iter().enumerate() {
             // Update progress
@@ -391,10 +388,12 @@ fn batch_unzip(
 
             if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                 match ext {
-                    "zip" | "tar" | "gz" | "tgz" => match extract_archive(path) {
-                        Ok(_) => success_count += 1,
-                        Err(e) => errors.push(format!("{}: {}", path.display(), e)),
-                    },
+                    "zip" | "tar" | "gz" | "tgz" | "7z" | "iso" => {
+                        match extract_archive(path, None) {
+                            Ok(_) => success_count += 1,
+                            Err(e) => errors.push(format!("{}: {}", path.display(), e)),
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -508,4 +507,55 @@ fn perform_zip(s: &mut Cursive, base_dir: &Path, paths: &[PathBuf], name: &str) 
         Ok(_) => s.add_layer(Dialog::info("Archive created successfully!")),
         Err(e) => s.add_layer(Dialog::info(format!("Error: {}", e))),
     }
+}
+
+fn try_extract(s: &mut Cursive, path: PathBuf, password: Option<String>) {
+    crate::archive::log_debug(&format!("TUI try_extract: path={:?}", path));
+    match extract_archive(&path, password.as_deref()) {
+        Ok(_) => {
+            crate::archive::log_debug("TUI try_extract: success");
+            s.add_layer(Dialog::info("Extraction successful!"))
+        }
+        Err(e) => {
+            crate::archive::log_debug(&format!("TUI try_extract: failed: {:?}", e));
+            let path_clone = path.clone();
+            s.add_layer(
+                Dialog::text(format!("Extraction failed: {}\nRetry with password?", e))
+                    .button("Yes", move |s| {
+                        s.pop_layer();
+                        show_password_dialog(s, path_clone.clone());
+                    })
+                    .button("No", |s| {
+                        s.pop_layer();
+                    }),
+            );
+        }
+    }
+}
+
+fn show_password_dialog(s: &mut Cursive, path: PathBuf) {
+    let path_clone = path.clone();
+    s.add_layer(
+        Dialog::new()
+            .title("Enter Password")
+            .content(
+                EditView::new()
+                    .on_submit(move |s, pwd| {
+                        s.pop_layer();
+                        try_extract(s, path.clone(), Some(pwd.to_string()));
+                    })
+                    .with_name("password")
+                    .fixed_width(20),
+            )
+            .button("Ok", move |s| {
+                let pwd = s
+                    .call_on_name("password", |v: &mut EditView| v.get_content())
+                    .unwrap();
+                s.pop_layer();
+                try_extract(s, path_clone.clone(), Some(pwd.to_string()));
+            })
+            .button("Cancel", |s| {
+                s.pop_layer();
+            }),
+    );
 }
